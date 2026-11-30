@@ -1,0 +1,9 @@
+{
+  "appId": "com.gajikirim.app",
+  "appName": "GajiKirim",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true
+  }
+}
