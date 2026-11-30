@@ -28,28 +28,20 @@ jobs:
         run: npm install
 
       - name: Add Android Platform
-        run: | if [ ! -d "android" ]; then npx cap add android fi 
+        run: test -d android || npx cap add android
+
       - name: Generate App Icons & Splash Screen (GajiKirim)
         run: npx @capacitor/assets generate --android
 
-      - name: Configure WhatsApp Intent & Permissions in AndroidManifest
-        run: | python3 - << 'EOF' import os manifest_path = "android/app/src/main/AndroidManifest.xml" with open(manifest_path, "r", encoding="utf-8") as f: content = f.read() 
-          queries_block = ''' <queries> <package android:name="com.whatsapp" /> <package android:name="com.whatsapp.w4b" /> <intent> <action android:name="android.intent.action.VIEW" /> <data android:scheme="https" /> </intent> </queries> '''
-          if "<queries>" not in content:
-              content = content.replace("</manifest>", queries_block + " </manifest>")
-
-          with open(manifest_path, "w", encoding="utf-8") as f:
-              f.write(content)
-          EOF
+      - name: Configure WhatsApp Intent in AndroidManifest
+        run: python3 -c 'p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); q="<queries><package android:name=\"com.whatsapp\"/><package android:name=\"com.whatsapp.w4b\"/><intent><action android:name=\"android.intent.action.VIEW\"/><data android:scheme=\"https\"/></intent></queries>"; open(p,"w").write(s.replace("</manifest>", q+"\n</manifest>") if "<queries>" not in s else s)'
 
       - name: Sync Capacitor Web Assets
         run: npx cap sync android
 
-      - name: Grant Execute Permission for Gradle
-        run: chmod +x android/gradlew
-
       - name: Build Debug APK
-        run: | cd android ./gradlew assembleDebug 
+        run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug
+
       - name: Upload GajiKirim APK Artifact
         uses: actions/upload-artifact@v4
         with:
