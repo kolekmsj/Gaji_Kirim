@@ -1,35 +1,492 @@
-name: Build Android APK
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-permissions:
-  contents: read
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - run: npm install
-      - run: npm run build
-      - run: npx cap add android
-      - run: npx cap sync android
-      - name: Add CAMERA permission to AndroidManifest.xml
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i '/<manifest[^>]*>/a \    <uses-permission android:name="android.permission.CAMERA" />' "$MANIFEST"
-          fi
-          grep "android.permission.CAMERA" "$MANIFEST"
-      - run: cd android && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MiniMart-POS-debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GajiKirim - Aplikasi Slip Gaji & Distribusi WA</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: #F1F5F9;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .navy-gradient {
+      background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
+    }
+    .emerald-gradient {
+      background: linear-gradient(135deg, #059669 0%, #10B981 100%);
+    }
+  </style>
+</head>
+<body class="text-slate-800 pb-20">
+
+  <!-- Header -->
+  <header class="navy-gradient text-white sticky top-0 z-30 shadow-lg">
+    <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center shadow-inner relative">
+          <svg class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span class="w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-slate-900 absolute -bottom-1 -right-1"></span>
+        </div>
+        <div>
+          <h1 class="text-lg font-extrabold tracking-tight leading-none">GajiKirim</h1>
+          <p class="text-xs text-slate-300 mt-1">Rekap Excel &rarr; Slip Gaji WhatsApp</p>
+        </div>
+      </div>
+      <div class="text-right">
+        <span id="periodeBadge" class="inline-block text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+          Periode Aktif
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 pt-5 space-y-5">
+
+    <!-- Summary Cards -->
+    <section class="grid grid-cols-3 gap-3">
+      <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-semibold text-slate-500 uppercase">Karyawan</p>
+        <p id="statTotal" class="text-xl font-extrabold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-semibold text-emerald-600 uppercase">Terkirim</p>
+        <p id="statSent" class="text-xl font-extrabold text-emerald-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-semibold text-amber-600 uppercase">Belum</p>
+        <p id="statPending" class="text-xl font-extrabold text-amber-600 mt-1">0</p>
+      </div>
+    </section>
+
+    <!-- Import & Template Panel -->
+    <section class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900">1. Impor Data Rekap Excel</h2>
+          <p class="text-xs text-slate-500">Format: .xlsx, .xls, atau .csv sesuai template.</p>
+        </div>
+        <button onclick="downloadTemplate()" class="inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+          <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+          </svg>
+          Download Template Excel
+        </button>
+      </div>
+
+      <label class="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-emerald-400/70 rounded-2xl bg-emerald-50/40 hover:bg-emerald-50 cursor-pointer transition">
+        <div class="flex flex-col items-center justify-center text-center px-4">
+          <svg class="w-7 h-7 text-emerald-600 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+          </svg>
+          <p class="text-xs font-bold text-slate-800">Pilih File Rekap Gaji (.xlsx / .xls / .csv)</p>
+          <p id="fileNameDisplay" class="text-[11px] text-slate-500 mt-0.5">Menggunakan data contoh bawaan</p>
+        </div>
+        <input id="excelInput" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" class="hidden" onchange="handleFileUpload(event)" />
+      </label>
+
+      <!-- Company / Period Settings -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Nama Perusahaan / Toko</label>
+          <input id="companyName" type="text" value="PT Maju Bersama Sejahtera" oninput="renderList()" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Periode Penggajian</label>
+          <input id="payrollPeriod" type="text" value="November 2026" oninput="updatePeriodBadge(); renderList();" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Search & Filter -->
+    <section class="flex flex-col sm:flex-row gap-2.5">
+      <input id="searchInput" type="text" placeholder="Cari nama atau jabatan karyawan..." oninput="renderList()" class="flex-1 text-xs bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 shadow-sm" />
+      <div class="flex gap-1.5">
+        <button onclick="setFilter('all')" id="btnFilterAll" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white">Semua</button>
+        <button onclick="setFilter('pending')" id="btnFilterPending" class="px-3 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200">Belum</button>
+        <button onclick="setFilter('sent')" id="btnFilterSent" class="px-3 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200">Terkirim</button>
+      </div>
+    </section>
+
+    <!-- Employee Payroll Cards -->
+    <section id="employeeList" class="space-y-3"></section>
+
+  </main>
+
+  <!-- Modal Preview Slip Gaji -->
+  <div id="previewModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="navy-gradient px-5 py-4 text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold">Pratinjau Pesan Slip Gaji</h3>
+          <p id="modalSub" class="text-[11px] text-slate-300">Siap dikirim ke WhatsApp</p>
+        </div>
+        <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white font-bold">&times;</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <pre id="modalMessageText" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs text-slate-700 whitespace-pre-wrap font-sans max-h-80 overflow-y-auto leading-relaxed"></pre>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="copyModalText()" class="py-2.5 px-3 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            Salin Teks
+          </button>
+          <button id="modalSendBtn" class="py-2.5 px-3 rounded-xl emerald-gradient text-xs font-bold text-white shadow-md">
+            Kirim ke WA
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50">
+    Tersalin!
+  </div>
+
+  <script>
+    let employees = [
+      {
+        id: 1,
+        nik: "EMP-001",
+        nama: "Budi Santoso",
+        jabatan: "Kepala Gudang",
+        no_wa: "081234567890",
+        gaji_pokok: 4500000,
+        tunjangan: 750000,
+        lembur: 350000,
+        bonus: 250000,
+        potongan: 150000,
+        catatan: "Kehadiran penuh 26 hari kerja",
+        sent: false
+      },
+      {
+        id: 2,
+        nik: "EMP-002",
+        nama: "Siti Aminah",
+        jabatan: "Admin Keuangan",
+        no_wa: "082198765432",
+        gaji_pokok: 4200000,
+        tunjangan: 600000,
+        lembur: 150000,
+        bonus: 200000,
+        potongan: 100000,
+        catatan: "Transfer BCA a.n. Siti Aminah",
+        sent: false
+      },
+      {
+        id: 3,
+        nik: "EMP-003",
+        nama: "Andi Pratama",
+        jabatan: "Staff Operasional",
+        no_wa: "085711223344",
+        gaji_pokok: 3600000,
+        tunjangan: 450000,
+        lembur: 400000,
+        bonus: 0,
+        potongan: 50000,
+        catatan: "Termasuk uang makan & transport",
+        sent: false
+      }
+    ];
+
+    let currentFilter = 'all';
+
+    function formatRupiah(num) {
+      const val = Number(num) || 0;
+      return "Rp " + val.toLocaleString("id-ID");
+    }
+
+    function normalizePhone(raw) {
+      let digits = String(raw || "").replace(/[^0-9]/g, "");
+      if (digits.startsWith("0")) {
+        digits = "62" + digits.slice(1);
+      } else if (digits.startsWith("8")) {
+        digits = "62" + digits;
+      }
+      return digits;
+    }
+
+    function calcNet(emp) {
+      const totalPendapatan = (Number(emp.gaji_pokok) || 0) + (Number(emp.tunjangan) || 0) + (Number(emp.lembur) || 0) + (Number(emp.bonus) || 0);
+      const potongan = Number(emp.potongan) || 0;
+      return {
+        totalPendapatan,
+        potongan,
+        bersih: totalPendapatan - potongan
+      };
+    }
+
+    function buildSlipMessage(emp) {
+      const company = document.getElementById("companyName").value.trim() || "Perusahaan";
+      const period = document.getElementById("payrollPeriod").value.trim() || "-";
+      const { totalPendapatan, potongan, bersih } = calcNet(emp);
+
+      return `*SLIP GAJI KARYAWAN*
+*${company.toUpperCase()}*
+Periode: *${period}*
+--------------------------------
+Nama : *${emp.nama}*
+ID/NIK : ${emp.nik || "-"}
+Jabatan : ${emp.jabatan || "-"}
+--------------------------------
+*RINCIAN PENDAPATAN*
+• Gaji Pokok : ${formatRupiah(emp.gaji_pokok)}
+• Tunjangan : ${formatRupiah(emp.tunjangan)}
+• Lembur : ${formatRupiah(emp.lembur)}
+• Bonus : ${formatRupiah(emp.bonus)}
+*Total Pendapatan : ${formatRupiah(totalPendapatan)}*
+
+*POTONGAN*
+• Potongan : ${formatRupiah(potongan)}
+--------------------------------
+*GAJI BERSIH (TAKE HOME PAY)*
+*${formatRupiah(bersih)}*
+--------------------------------
+Catatan: ${emp.catatan || "-"}
+
+_Terima kasih atas dedikasi dan kinerja Anda._`;
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.classList.remove("opacity-0");
+      setTimeout(() => toast.classList.add("opacity-0"), 2200);
+    }
+
+    function updatePeriodBadge() {
+      const period = document.getElementById("payrollPeriod").value.trim() || "Periode Aktif";
+      document.getElementById("periodeBadge").textContent = period;
+    }
+
+    function setFilter(filter) {
+      currentFilter = filter;
+      const map = {
+        all: "btnFilterAll",
+        pending: "btnFilterPending",
+        sent: "btnFilterSent"
+      };
+      Object.keys(map).forEach(k => {
+        const el = document.getElementById(map[k]);
+        if (k === filter) {
+          el.className = "px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white";
+        } else {
+          el.className = "px-3 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200";
+        }
+      });
+      renderList();
+    }
+
+    function renderList() {
+      const query = document.getElementById("searchInput").value.toLowerCase().trim();
+      const container = document.getElementById("employeeList");
+
+      const totalCount = employees.length;
+      const sentCount = employees.filter(e => e.sent).length;
+      document.getElementById("statTotal").textContent = totalCount;
+      document.getElementById("statSent").textContent = sentCount;
+      document.getElementById("statPending").textContent = totalCount - sentCount;
+
+      const filtered = employees.filter(emp => {
+        const matchQuery = !query ||
+          String(emp.nama).toLowerCase().includes(query) ||
+          String(emp.jabatan).toLowerCase().includes(query) ||
+          String(emp.nik).toLowerCase().includes(query);
+        const matchStatus =
+          currentFilter === "all" ||
+          (currentFilter === "sent" && emp.sent) ||
+          (currentFilter === "pending" && !emp.sent);
+        return matchQuery && matchStatus;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-xs text-slate-500 border border-slate-200">Tidak ada data karyawan yang sesuai filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(emp => {
+        const { bersih } = calcNet(emp);
+        const statusBadge = emp.sent
+          ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Terkirim</span>`
+          : `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-700">Belum Dikirim</span>`;
+
+        return `
+          <div class="bg-white rounded-2xl p-4 shadow-sm border ${emp.sent ? 'border-emerald-200' : 'border-slate-200/80'} space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-slate-900">${emp.nama}</h3>
+                  ${statusBadge}
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">${emp.jabatan || '-'} &bull; WA: ${emp.no_wa || '-'}</p>
+              </div>
+              <div class="text-right">
+                <p class="text-[11px] text-slate-400">Gaji Bersih</p>
+                <p class="text-sm font-extrabold text-emerald-700">${formatRupiah(bersih)}</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+              <div>
+                <span class="text-slate-400 block">Pokok</span>
+                <span class="font-semibold text-slate-700">${formatRupiah(emp.gaji_pokok)}</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block">Tunj/Bonus</span>
+                <span class="font-semibold text-slate-700">${formatRupiah((Number(emp.tunjangan)||0)+(Number(emp.lembur)||0)+(Number(emp.bonus)||0))}</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block">Potongan</span>
+                <span class="font-semibold text-rose-600">-${formatRupiah(emp.potongan)}</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-0.5">
+              <button onclick="openPreview(${emp.id})" class="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                Pratinjau Slip
+              </button>
+              <button onclick="sendWhatsApp(${emp.id})" class="flex-1 py-2 px-3 rounded-xl emerald-gradient text-white text-xs font-bold shadow-sm hover:opacity-95 transition flex items-center justify-center gap-1.5">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824z"/></svg>
+                Kirim WA
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function sendWhatsApp(id) {
+      const emp = employees.find(e => e.id === id);
+      if (!emp) return;
+      const phone = normalizePhone(emp.no_wa);
+      if (!phone) {
+        showToast("Nomor WhatsApp tidak valid!");
+        return;
+      }
+      const text = encodeURIComponent(buildSlipMessage(emp));
+      emp.sent = true;
+      renderList();
+      const waUrl = `https://wa.me/${phone}?text=${text}`;
+      window.open(waUrl, "_blank");
+    }
+
+    function openPreview(id) {
+      const emp = employees.find(e => e.id === id);
+      if (!emp) return;
+      document.getElementById("modalSub").textContent = `${emp.nama} (${emp.no_wa})`;
+      document.getElementById("modalMessageText").textContent = buildSlipMessage(emp);
+      document.getElementById("modalSendBtn").onclick = () => {
+        closeModal();
+        sendWhatsApp(id);
+      };
+      const modal = document.getElementById("previewModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeModal() {
+      const modal = document.getElementById("previewModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    function copyModalText() {
+      const txt = document.getElementById("modalMessageText").textContent;
+      navigator.clipboard.writeText(txt).then(() => showToast("Teks slip gaji disalin!"));
+    }
+
+    function downloadTemplate() {
+      const rows = [
+        {
+          NIK: "EMP-001",
+          Nama: "Budi Santoso",
+          Jabatan: "Kepala Gudang",
+          No_WA: "081234567890",
+          Gaji_Pokok: 4500000,
+          Tunjangan: 750000,
+          Lembur: 350000,
+          Bonus: 250000,
+          Potongan: 150000,
+          Catatan: "Kehadiran penuh 26 hari"
+        },
+        {
+          NIK: "EMP-002",
+          Nama: "Siti Aminah",
+          Jabatan: "Admin Keuangan",
+          No_WA: "082198765432",
+          Gaji_Pokok: 4200000,
+          Tunjangan: 600000,
+          Lembur: 150000,
+          Bonus: 200000,
+          Potongan: 100000,
+          Catatan: "Transfer BCA"
+        }
+      ];
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Rekap_Gaji");
+      XLSX.writeFile(wb, "Template_GajiKirim.xlsx");
+      showToast("Template Excel diunduh!");
+    }
+
+    function handleFileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      document.getElementById("fileNameDisplay").textContent = "File aktif: " + file.name;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: "array" });
+          const firstSheet = workbook.SheetNames[0];
+          const rawRows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
+
+          if (!rawRows.length) {
+            showToast("File Excel kosong!");
+            return;
+          }
+
+          employees = rawRows.map((row, idx) => {
+            const getCol = (...keys) => {
+              for (const k of keys) {
+                const found = Object.keys(row).find(rk => rk.trim().toLowerCase() === k.toLowerCase());
+                if (found !== undefined && row[found] !== "") return row[found];
+              }
+              return "";
+            };
+            return {
+              id: idx + 1,
+              nik: getCol("NIK", "ID", "Kode") || `EMP-00${idx + 1}`,
+              nama: getCol("Nama", "Nama Karyawan", "Karyawan") || `Karyawan ${idx + 1}`,
+              jabatan: getCol("Jabatan", "Posisi", "Divisi") || "-",
+              no_wa: String(getCol("No_WA", "No WA", "WhatsApp", "No HP", "HP", "Telepon") || ""),
+              gaji_pokok: Number(getCol("Gaji_Pokok", "Gaji Pokok", "Pokok")) || 0,
+              tunjangan: Number(getCol("Tunjangan", "Tunjangan Tetap")) || 0,
+              lembur: Number(getCol("Lembur", "Uang Lembur")) || 0,
+              bonus: Number(getCol("Bonus", "Insentif")) || 0,
+              potongan: Number(getCol("Potongan", "Kasbon", "BPJS")) || 0,
+              catatan: getCol("Catatan", "Keterangan") || "-",
+              sent: false
+            };
+          });
+
+          renderList();
+          showToast(`Berhasil memuat ${employees.length} data karyawan!`);
+        } catch (err) {
+          console.error(err);
+          showToast("Gagal membaca file Excel!");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    updatePeriodBadge();
+    renderList();
+  </script>
+</body>
+</html>
